@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "vulnscan": {
+      "command": "python3",
+      "args": ["F:/PI/vulnscan-mcp/server.py"],
+      "description": "防御性漏洞扫描：端口扫描、横幅抓取、HTTP 安全头、TLS、Web 暴露路径、CVE 查询",
+      "exposure": "direct"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "vulnscan-frontend",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "鹰眼哨兵 · 防御性漏洞扫描智能体 图形化前端",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.1",
+    "typescript": "~5.7.2",
+    "vite": "^6.0.5",
+    "vue-tsc": "^2.1.10"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "report": {
+      "command": "python3",
+      "args": ["F:/PI/report-mcp/server.py"],
+      "description": "漏洞扫描报告编写：findings 分析评级、输出 markdown/txt/html/docx/pptx 报告",
+      "exposure": "direct"
+    }
+  }
+}

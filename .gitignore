@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Node / 前端
+node_modules/
+frontend/dist/
+frontend/.vite/
+
+# 报告输出（含扫描结果，不入库）
+reports/
+*.log
+
+# Pi 本地状态（rag 数据库等，不入库）
+.pi/rag/
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 与项目无关的本地目录（右键菜单工具及注册表备份，不入库）
+右键菜单更改/
