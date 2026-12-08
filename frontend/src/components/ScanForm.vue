@@ -12,6 +12,8 @@ const loading = ref(false)
 
 const presets = [
   { value: 'http://127.0.0.1:8000', label: '本地后端 (127.0.0.1:8000)' },
+  { value: 'http://127.0.0.1:8081/user?id=1', label: '演示靶场·SQLi' },
+  { value: 'http://127.0.0.1:8081/search?q=hi', label: '演示靶场·XSS' },
   { value: 'http://localhost/dvwa', label: 'DVWA 靶场示例' },
   { value: 'https://example.com', label: 'example.com' },
 ]
@@ -49,6 +51,8 @@ defineExpose({ setLoading: (v: boolean) => (loading.value = v) })
           <option value="headers">HTTP 安全头</option>
           <option value="exposures">Web 暴露路径</option>
           <option value="tls">TLS 检查</option>
+          <option value="sqli">SQL 注入检测</option>
+          <option value="xss">反射型 XSS</option>
         </select>
       </div>
       <div class="field">

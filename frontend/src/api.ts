@@ -32,6 +32,14 @@ export function scanExposures(baseUrl: string) {
   return post<Record<string, unknown>>('/scan/exposures', { base_url: baseUrl })
 }
 
+export function scanSqli(url: string, param?: string) {
+  return post<Record<string, unknown>>('/scan/sqli', { url, param })
+}
+
+export function scanXss(url: string, param?: string) {
+  return post<Record<string, unknown>>('/scan/xss', { url, param })
+}
+
 export function scanFull(target: string, ports = 'common') {
   return post<FullScanResult>('/scan/full', { target, ports })
 }

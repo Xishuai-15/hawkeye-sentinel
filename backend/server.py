@@ -19,6 +19,8 @@ API：
   POST /api/scan/headers           HTTP 安全头检查
   POST /api/scan/tls               TLS 检查
   POST /api/scan/exposures         Web 暴露路径检查
+  POST /api/scan/sqli              SQL 注入检测（防御性）
+  POST /api/scan/xss               反射型 XSS 检测（防御性）
   POST /api/scan/full              一键全量扫描（按目标类型自动选扫描项）
   POST /api/report                 生成报告文件
 """
@@ -94,6 +96,42 @@ def _hostname_of(url):
     return urlparse(url).hostname or url
 
 
+def _active_findings(key, val):
+    """将 test_sqli / test_xss 的输出归一化为统一的 finding 格式（供前端与报告）。"""
+    findings = []
+    if key == "test_sqli" and isinstance(val, dict):
+        param = val.get("param", "?")
+        hits = val.get("findings") or []
+        for f in hits:
+            findings.append({
+                "title": f"SQL 注入（{f.get('type', '')}）",
+                "severity": f.get("severity", "HIGH"),
+                "detail": f"参数 {param}：载荷 {f.get('payload')} → {f.get('signature')}",
+                "recommendation": "使用参数化查询/预编译语句，禁止字符串拼接 SQL。",
+                "source": key,
+            })
+        if not hits:
+            findings.append({
+                "title": "未发现 SQL 注入", "severity": "INFO",
+                "detail": f"参数 {param} 未检测到注入特征", "source": key,
+            })
+    elif key == "test_xss" and isinstance(val, dict):
+        param = val.get("param", "?")
+        if val.get("verdict") == "vulnerable":
+            findings.append({
+                "title": "反射型 XSS", "severity": "HIGH",
+                "detail": f"参数 {param} 载荷被回显：{', '.join(val.get('reflected', []))}",
+                "recommendation": "对输出进行 HTML 实体编码（转义 < > \" ' &）。",
+                "source": key,
+            })
+        else:
+            findings.append({
+                "title": "未发现反射型 XSS", "severity": "INFO",
+                "detail": f"参数 {param} 未回显载荷", "source": key,
+            })
+    return findings
+
+
 def full_scan(target, port_spec="common"):
     """按目标类型自动执行适用的扫描项，返回组合结果。"""
     results = {}
@@ -106,11 +144,16 @@ def full_scan(target, port_spec="common"):
         # Web 暴露路径
         results["check_common_web_exposures"] = call_tool(
             vulnscan, "check_common_web_exposures", {"base_url": target})
-        # TLS 检查（仅对 https 或默认 443）
+        # TLS 检查（默认 443）
         host = _hostname_of(target)
-        tls_port = 443 if target.lower().startswith("https://") else 443
         results["check_tls"] = call_tool(
-            vulnscan, "check_tls", {"host": host, "port": tls_port})
+            vulnscan, "check_tls", {"host": host, "port": 443})
+        # 主动注入检测（仅当 URL 带查询参数时）
+        if urlparse(target).query:
+            results["test_sqli"] = call_tool(
+                vulnscan, "test_sqli", {"url": target})
+            results["test_xss"] = call_tool(
+                vulnscan, "test_xss", {"url": target})
     else:
         # 端口扫描
         results["scan_ports"] = call_tool(
@@ -123,6 +166,9 @@ def full_scan(target, port_spec="common"):
     # 汇总 findings（供前端风险统计）
     all_findings = []
     for key, val in results.items():
+        if key in ("test_sqli", "test_xss"):
+            all_findings.extend(_active_findings(key, val))
+            continue
         if isinstance(val, dict) and val.get("findings"):
             for f in val["findings"]:
                 f = dict(f)
@@ -246,6 +292,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(call_tool(vulnscan, "check_tls", body))
             elif path == "/api/scan/exposures":
                 self._json(call_tool(vulnscan, "check_common_web_exposures", body))
+            elif path == "/api/scan/sqli":
+                self._json(call_tool(vulnscan, "test_sqli", body))
+            elif path == "/api/scan/xss":
+                self._json(call_tool(vulnscan, "test_xss", body))
             elif path == "/api/scan/full":
                 target = body.get("target")
                 if not target:

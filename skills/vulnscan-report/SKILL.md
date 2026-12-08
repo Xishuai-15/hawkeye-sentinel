@@ -37,10 +37,11 @@ description: 对已获授权目标执行防御性漏洞扫描并自动生成报�
 | IP 或主机名 | `check_tls` | TLS 协议与证书检查（端口 443 或扫描出的 HTTPS 端口） |
 | URL（http/https） | `check_http_headers` | HTTP 安全头与 Cookie 标志 |
 | URL（http/https） | `check_common_web_exposures` | `.git/.env/actuator/备份文件` 等暴露路径 |
+| URL 带查询参数 | `test_sqli` + `test_xss` | 对参数做 SQL 注入 / 反射型 XSS 检测（防御性） |
 | 需要漏洞关联时 | `lookup_cve` | 用扫描出的软件版本查 CVE（需联网） |
 
 - 目标是 IP：至少跑 `scan_ports` + `check_tls`（若开放 443/8443）。
-- 目标是 URL：至少跑 `check_http_headers` + `check_common_web_exposures`，再对主机名补 `check_tls`。
+- 目标是 URL：至少跑 `check_http_headers` + `check_common_web_exposures`，再对主机名补 `check_tls`；若 URL 带查询参数，再加 `test_sqli` + `test_xss`。
 - 用户要求"全量扫描"：以上全部执行。
 
 ### 第三步：收集并汇总扫描结果

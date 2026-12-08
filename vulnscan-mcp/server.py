@@ -15,6 +15,8 @@ Only scan systems you are explicitly authorized to test.
   check_tls                     检查 TLS 版本、密码套件与证书
   check_common_web_exposures    检查常见 Web 暴露路径（.git/.env/actuator 等）
   lookup_cve                    按关键字/软件版本查询 NVD CVE（需联网）
+  test_sqli                     检测 URL 参数上的 SQL 注入（错误回显/响应差异）
+  test_xss                      检测 URL 参数上的反射型 XSS（载荷原样回显）
 
 用法：
   python3 server.py             # 以 MCP stdio 服务运行
@@ -779,6 +781,231 @@ def tool_lookup_cve(args):
 
 
 # ---------------------------------------------------------------------------
+# 工具 7：test_sqli（SQL 注入检测，防御性）
+# ---------------------------------------------------------------------------
+
+# 防御性检测载荷：仅做单引号/布尔逻辑探测，不执行任何数据提取或破坏性语句
+SQLI_PAYLOADS = [
+    "'",
+    "1 OR 1=1",
+    "' OR '1'='1",
+    "1' AND '1'='2",
+]
+
+# SQL 错误回显特征（用于判定 error-based 注入）
+SQL_ERROR_SIGNATURES = [
+    "sql syntax", "you have an error in your sql", "mysql", "mysqli",
+    "sqlite", "unrecognized token", 'near "', "ora-", "oracle",
+    "postgresql", "unclosed quotation", "warning: mysql",
+    "microsoft ole db", "odbc", "jdbc", "syntax error", "operationalerror",
+    "no such column",
+]
+
+
+def _inject_param(url, param, payload):
+    """将 URL 中指定参数的取值替换为 payload；若参数不存在则追加。"""
+    parts = urllib.parse.urlsplit(url)
+    qs = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    out = []
+    found = False
+    for k, v in qs:
+        if k == param:
+            out.append((k, payload))
+            found = True
+        else:
+            out.append((k, v))
+    if not found:
+        out.append((param, payload))
+    new_query = urllib.parse.urlencode(out)
+    return urllib.parse.urlunsplit(
+        (parts.scheme, parts.netloc, parts.path, new_query, parts.fragment))
+
+
+def _first_param(url):
+    parts = urllib.parse.urlsplit(url)
+    qs = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    return qs[0][0] if qs else None
+
+
+def _fetch_text(url, timeout, verify_ssl, max_bytes=65536):
+    """GET 请求，返回 (status, body_text, final_url)。"""
+    ctx = ssl.create_default_context()
+    if not verify_ssl:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    req = urllib.request.Request(url, headers={"User-Agent": "VulnScanMCP/1.0"})
+    try:
+        resp = urllib.request.urlopen(req, timeout=timeout, context=ctx)
+        body = resp.read(max_bytes).decode("utf-8", "replace")
+        return resp.status, body, resp.geturl()
+    except urllib.error.HTTPError as e:
+        body = b""
+        try:
+            body = e.read(max_bytes)
+        except Exception:
+            pass
+        return e.code, body.decode("utf-8", "replace"), e.geturl()
+    except Exception as e:
+        return None, str(e), url
+
+
+def tool_test_sqli(args):
+    url = args.get("url")
+    if not url:
+        return error_result("缺少参数 url")
+    if not url.lower().startswith(("http://", "https://")):
+        url = "http://" + url
+    param = args.get("param")
+    if not param:
+        param = _first_param(url)
+        if not param:
+            return error_result("URL 无查询参数，且未指定 param")
+    timeout = float(args.get("timeout", 5.0))
+    verify_ssl = bool(args.get("verify_ssl", True))
+
+    base_status, base_body, base_url = _fetch_text(url, timeout, verify_ssl)
+    if base_status is None:
+        return error_result(f"基线请求失败: {base_body}")
+    base_len = len(base_body)
+    base_lower = base_body.lower()
+
+    findings = []
+    tested = []
+    for payload in SQLI_PAYLOADS:
+        inj_url = _inject_param(url, param, payload)
+        status, body, final = _fetch_text(inj_url, timeout, verify_ssl)
+        if status is None:
+            tested.append({"payload": payload, "status": "请求失败",
+                           "detail": body[:120]})
+            continue
+        lower = body.lower()
+        hit = None
+        for sig in SQL_ERROR_SIGNATURES:
+            if sig in lower and sig not in base_lower:
+                hit = sig
+                break
+        if hit:
+            findings.append({
+                "payload": payload, "type": "error-based",
+                "signature": hit, "url": inj_url, "severity": "HIGH",
+            })
+            tested.append({"payload": payload, "status": "疑似注入（错误回显）",
+                           "signature": hit})
+        else:
+            ratio = abs(len(body) - base_len) / max(base_len, 1)
+            if ratio > 0.2 and len(payload) < 20:
+                findings.append({
+                    "payload": payload, "type": "boolean/union（响应差异）",
+                    "signature": f"响应长度变化 {ratio*100:.0f}%",
+                    "url": inj_url, "severity": "MEDIUM",
+                })
+                tested.append({"payload": payload, "status": "响应异常差异",
+                               "signature": f"长度 {base_len}→{len(body)}"})
+            else:
+                tested.append({"payload": payload, "status": "未发现"})
+
+    lines = ["# SQL 注入检测结果（防御性）", ""]
+    lines.append(f"- 目标: {url}")
+    lines.append(f"- 参数: {param}")
+    lines.append(f"- 基线状态码: {base_status}，基线长度: {base_len}")
+    lines.append(f"- 时间: {now_utc()}")
+    lines.append("")
+    if findings:
+        lines.append("**⚠️ 疑似存在 SQL 注入：**")
+        for f in findings:
+            lines.append(f"- [{f['severity']}] 载荷 `{f['payload']}` → {f['signature']}")
+    else:
+        lines.append("未发现明显的 SQL 注入特征。")
+    lines.append("")
+    lines.append("| 载荷 | 判定 | 说明 |")
+    lines.append("|---|---|---|")
+    for t in tested:
+        lines.append(f"| `{t['payload']}` | {t['status']} | "
+                     f"{t.get('signature', t.get('detail', ''))} |")
+    lines.append("")
+    lines.append("```json")
+    lines.append(json.dumps({"url": url, "param": param, "findings": findings,
+                             "tested": tested}, ensure_ascii=False, indent=2))
+    lines.append("```")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# 工具 8：test_xss（反射型 XSS 检测，防御性）
+# ---------------------------------------------------------------------------
+
+
+def tool_test_xss(args):
+    url = args.get("url")
+    if not url:
+        return error_result("缺少参数 url")
+    if not url.lower().startswith(("http://", "https://")):
+        url = "http://" + url
+    param = args.get("param")
+    if not param:
+        param = _first_param(url)
+        if not param:
+            return error_result("URL 无查询参数，且未指定 param")
+    payload = args.get("payload", "<img src=x onerror=alert(1)>")
+    timeout = float(args.get("timeout", 5.0))
+    verify_ssl = bool(args.get("verify_ssl", True))
+
+    base_status, base_body, base_url = _fetch_text(url, timeout, verify_ssl)
+    if base_status is None:
+        return error_result(f"基线请求失败: {base_body}")
+
+    inj_url = _inject_param(url, param, payload)
+    status, body, final = _fetch_text(inj_url, timeout, verify_ssl)
+    if status is None:
+        return error_result(f"注入请求失败: {body}")
+
+    variants = {
+        "原样回显": payload,
+        "URL编码回显": urllib.parse.quote(payload),
+        "部分回显": payload.split(">")[0] + ">",
+    }
+    reflected = []
+    for label, v in variants.items():
+        if v and v in body and v not in base_body:
+            reflected.append(label)
+
+    encoded = (payload.replace("<", "&lt;").replace(">", "&gt;") in body
+               and payload not in body)
+
+    if reflected:
+        verdict = "vulnerable"
+        severity = "HIGH"
+    elif encoded:
+        verdict = "mitigated"
+        severity = "INFO"
+    else:
+        verdict = "not-found"
+        severity = "INFO"
+
+    lines = ["# 反射型 XSS 检测结果（防御性）", ""]
+    lines.append(f"- 目标: {url}")
+    lines.append(f"- 参数: {param}")
+    lines.append(f"- 载荷: `{payload}`")
+    lines.append(f"- 时间: {now_utc()}")
+    lines.append("")
+    if reflected:
+        lines.append(f"**⚠️ 载荷被反射回页面（{', '.join(reflected)}）——存在反射型 XSS。**")
+    elif encoded:
+        lines.append("载荷被 HTML 实体编码后回显（< → &lt;），XSS 已缓解。")
+    else:
+        lines.append("未发现载荷反射，未检测到明显反射型 XSS。")
+    lines.append("")
+    lines.append("```json")
+    lines.append(json.dumps({
+        "url": url, "param": param, "payload": payload,
+        "reflected": reflected, "html_entity_encoded": encoded,
+        "verdict": verdict, "severity": severity,
+    }, ensure_ascii=False, indent=2))
+    lines.append("```")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
 # MCP 协议与工具注册
 # ---------------------------------------------------------------------------
 
@@ -883,6 +1110,42 @@ TOOLS = [
             "required": ["keyword"],
         },
     },
+    {
+        "name": "test_sqli",
+        "description": (
+            "对 URL 查询参数进行防御性 SQL 注入检测：注入单引号与布尔逻辑载荷，"
+            "根据 SQL 错误回显或响应长度差异判断是否存在注入。仅限授权目标，"
+            "不执行任何数据提取/写入/破坏性语句。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "含参数的完整 URL（必填），如 http://localhost/user?id=1"},
+                "param": {"type": "string", "description": "要测试的参数名，默认取第一个参数"},
+                "timeout": {"type": "number", "description": "超时秒数，默认 5"},
+                "verify_ssl": {"type": "boolean", "description": "是否校验证书，默认 true"},
+            },
+            "required": ["url"],
+        },
+    },
+    {
+        "name": "test_xss",
+        "description": (
+            "对 URL 查询参数进行防御性反射型 XSS 检测：注入 XSS 载荷并检查是否"
+            "原样回显在响应中。仅限授权目标。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "含参数的完整 URL（必填），如 http://localhost/search?q=hello"},
+                "param": {"type": "string", "description": "要测试的参数名，默认取第一个参数"},
+                "payload": {"type": "string", "description": "自定义 XSS 载荷，默认 <img src=x onerror=alert(1)>"},
+                "timeout": {"type": "number", "description": "超时秒数，默认 5"},
+                "verify_ssl": {"type": "boolean", "description": "是否校验证书，默认 true"},
+            },
+            "required": ["url"],
+        },
+    },
 ]
 
 HANDLERS = {
@@ -892,6 +1155,8 @@ HANDLERS = {
     "check_tls": tool_check_tls,
     "check_common_web_exposures": tool_check_common_web_exposures,
     "lookup_cve": tool_lookup_cve,
+    "test_sqli": tool_test_sqli,
+    "test_xss": tool_test_xss,
 }
 
 

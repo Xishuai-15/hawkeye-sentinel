@@ -4,6 +4,12 @@
 
 ![logo](frontend/public/shield.svg)
 
+## 界面预览
+
+| 首页（输入目标即可扫描） | 扫描结果（风险统计 + 发现列表） |
+|---|---|
+| ![首页](docs/home.png) | ![扫描结果](docs/scan-result.png) |
+
 ---
 
 ## ⚠️ 合规声明（必读）
@@ -22,7 +28,7 @@
 
 本项目将一个"编码智能体 Pi"改造成一个**漏洞扫描智能体**，具备以下能力：
 
-1. **漏洞扫描**：通过 `vulnscan-mcp` 提供端口扫描、HTTP 安全头检查、TLS 检查、Web 敏感路径探测、CVE 查询。
+1. **漏洞扫描**：通过 `vulnscan-mcp` 提供端口扫描、HTTP 安全头检查、TLS 检查、Web 敏感路径探测、CVE 查询，以及 **SQL 注入 / 反射型 XSS** 主动检测。
 2. **报告编写**：通过 `report-mcp` 对扫描发现做风险评级，输出可读的 Markdown / TXT 报告（学有余力可输出 HTML / DOCX / PPTX）。
 3. **一键编排**：通过 `vulnscan-report` skill，让 Pi 自动完成「扫描 → 分析 → 出报告」全流程。
 4. **图形化前端**：Vue 3 + TypeScript 构建的 Web 界面，输入目标即可扫描、看结果、下载报告。
@@ -94,7 +100,10 @@ F:/PI/
 │   │   ├── api.ts
 │   │   └── types.ts
 │   └── public/shield.svg      # Logo
-├── docs/                      # 学习笔记
+├── demo/
+│   └── target.py              # 演示靶场（含 SQL 注入 + 反射型 XSS，本地练习用）
+├── start.sh / start.ps1       # 一键启动脚本（Linux/WSL 与 Windows）
+├── docs/                      # 界面截图 + 学习笔记
 └── .pi/                       # Pi 项目配置
     ├── SYSTEM.md              # 智能体人设（网络安全专家）
     ├── mcp.json               # 注册 vulnscan + report 两个 MCP
@@ -172,6 +181,22 @@ python3 backend/server.py --port 8000
 #    http://127.0.0.1:8000/
 ```
 
+> 也可以直接运行一键启动脚本：`./start.sh`（Linux/WSL）或 `start.ps1`（Windows PowerShell）。
+
+**方式 C：配合演示靶场体验完整闭环（推荐先试这个）**
+
+```bash
+# 终端 1：启动演示靶场（内置 SQL 注入 + 反射型 XSS 两个漏洞点）
+python3 demo/target.py --port 8081
+
+# 终端 2：启动后端
+python3 backend/server.py --port 8000
+
+# 浏览器打开 http://127.0.0.1:8000，目标填：
+#   http://127.0.0.1:8081/user?id=1   （自动模式，可同时扫出 SQL 注入与安全头缺失）
+#   http://127.0.0.1:8081/search?q=hi （可扫出反射型 XSS）
+```
+
 **方式 B：开发模式（前后端热更新）**
 
 ```bash
@@ -201,6 +226,8 @@ npm run dev
 | `check_tls` | TLS 协议版本、密码套件、证书检查 | `host`(必填), `port` |
 | `check_common_web_exposures` | 探测 `.git/.env/actuator/备份` 等暴露路径 | `base_url`(必填) |
 | `lookup_cve` | 按关键字查询 NVD CVE（需联网） | `keyword`(必填) |
+| `test_sqli` | 防御性 SQL 注入检测（错误回显 / 响应差异） | `url`(必填), `param` |
+| `test_xss` | 防御性反射型 XSS 检测（载荷原样回显） | `url`(必填), `param`, `payload` |
 
 `ports` 支持：`common`（约 40 个常见端口）、`web`、`1-1024`、`22,80,8000-8100`、`all`（慎用）。
 
@@ -239,6 +266,8 @@ npm run dev
 | POST | `/api/scan/headers` | HTTP 安全头检查 |
 | POST | `/api/scan/tls` | TLS 检查 |
 | POST | `/api/scan/exposures` | Web 暴露路径检查 |
+| POST | `/api/scan/sqli` | SQL 注入检测（防御性） |
+| POST | `/api/scan/xss` | 反射型 XSS 检测（防御性） |
 | POST | `/api/scan/full` | 一键全量扫描（按目标类型自动选扫描项） |
 | POST | `/api/report` | 生成报告文件 |
 

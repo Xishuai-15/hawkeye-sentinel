@@ -4,7 +4,7 @@
 
 > ⚠️ **合规声明**：本工具仅用于对**已获得书面授权**的目标进行安全评估。未经授权扫描他人主机/网站可能违反法律法规。使用前请确认你有扫描权限。
 
-## 提供的工具（6 个）
+## 提供的工具（8 个）
 
 | 工具 | 功能 | 关键参数 |
 |---|---|---|
@@ -14,6 +14,8 @@
 | `check_tls` | 检查 TLS 协议版本（识别 TLS1.0/1.1 弱协议）、密码套件、证书有效期 | `host`(必填), `port` |
 | `check_common_web_exposures` | 探测 `.git/config`、`.env`、actuator、备份文件等常见暴露路径 | `base_url`(必填), `paths` |
 | `lookup_cve` | 按关键字/软件版本查询 NVD CVE（**需联网**，未带 key 受限流） | `keyword`(必填) |
+| `test_sqli` | 防御性 SQL 注入检测（注入单引号/布尔载荷，按错误回显或响应差异判定） | `url`(必填), `param` |
+| `test_xss` | 防御性反射型 XSS 检测（注入载荷并检查是否原样回显） | `url`(必填), `param`, `payload` |
 
 `ports` 参数支持：`common`（约 40 个常见端口）、`web`、`1-1024`、`22,80,8000-8100` 组合、`all`（1-65535，慎用）。
 
@@ -52,7 +54,7 @@ pi mcp add vulnscan -- python3 /path/to/vulnscan-mcp/server.py
     "vulnscan": {
       "command": "python3",
       "args": ["/mnt/f/PI/vulnscan-mcp/server.py"],
-      "description": "防御性漏洞扫描：端口扫描、横幅抓取、HTTP 安全头、TLS、Web 暴露路径、CVE 查询",
+      "description": "防御性漏洞扫描：端口扫描、横幅抓取、HTTP 安全头、TLS、Web 暴露路径、CVE 查询、SQL 注入/XSS 检测",
       "exposure": "direct"
     }
   }
@@ -70,5 +72,5 @@ pi mcp add vulnscan -- python3 /path/to/vulnscan-mcp/server.py
 ## 安全约束
 
 - 仅提供**防御性评估**能力，不含任何利用代码。
-- `lookup_cve` 为只读查询；其余工具只做探测，不执行破坏性操作。
+- `lookup_cve` 为只读查询；`test_sqli`/`test_xss` 仅注入无害探测载荷（单引号/布尔逻辑/HTML 标签），不执行数据提取、写入或破坏性操作；其余工具只做探测。
 - 扫描速率受 `max_workers`/`timeout` 控制，默认温和，避免对被扫描目标造成压力。
