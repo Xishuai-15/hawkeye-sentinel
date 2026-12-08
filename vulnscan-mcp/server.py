@@ -784,12 +784,11 @@ def tool_lookup_cve(args):
 # 工具 7：test_sqli（SQL 注入检测，防御性）
 # ---------------------------------------------------------------------------
 
-# 防御性检测载荷：仅做单引号/布尔逻辑探测，不执行任何数据提取或破坏性语句
+# 防御性检测载荷：仅做单引号等错误回显探测，不执行任何数据提取或破坏性语句
 SQLI_PAYLOADS = [
     "'",
-    "1 OR 1=1",
     "' OR '1'='1",
-    "1' AND '1'='2",
+    '" OR "1"="1',
 ]
 
 # SQL 错误回显特征（用于判定 error-based 注入）
@@ -892,17 +891,29 @@ def tool_test_sqli(args):
             tested.append({"payload": payload, "status": "疑似注入（错误回显）",
                            "signature": hit})
         else:
-            ratio = abs(len(body) - base_len) / max(base_len, 1)
-            if ratio > 0.2 and len(payload) < 20:
-                findings.append({
-                    "payload": payload, "type": "boolean/union（响应差异）",
-                    "signature": f"响应长度变化 {ratio*100:.0f}%",
-                    "url": inj_url, "severity": "MEDIUM",
-                })
-                tested.append({"payload": payload, "status": "响应异常差异",
-                               "signature": f"长度 {base_len}→{len(body)}"})
-            else:
-                tested.append({"payload": payload, "status": "未发现"})
+            tested.append({"payload": payload, "status": "未发现"})
+
+    # 布尔盲注检测：成对 AND 条件（真/假仅差 1 字符），
+    # 避免“参数原样回显”造成的长度变化被误判为注入。
+    t_url = _inject_param(url, param, "1 AND 1=1")
+    f_url = _inject_param(url, param, "1 AND 1=2")
+    t_status, t_body, _ = _fetch_text(t_url, timeout, verify_ssl)
+    f_status, f_body, _ = _fetch_text(f_url, timeout, verify_ssl)
+    if t_status is not None and f_status is not None:
+        diff = abs(len(t_body) - len(f_body)) / max(len(t_body), len(f_body), 1)
+        if diff > 0.2:
+            findings.append({
+                "payload": "1 AND 1=1 / 1 AND 1=2",
+                "type": "boolean-based（AND 真/假对比）",
+                "signature": f"真/假条件响应差异 {diff*100:.0f}%",
+                "url": t_url, "severity": "HIGH",
+            })
+            tested.append({"payload": "1 AND 1=1 vs 1=2",
+                           "status": "疑似注入（布尔盲注）",
+                           "signature": f"长度 {len(t_body)} vs {len(f_body)}"})
+        else:
+            tested.append({"payload": "1 AND 1=1 vs 1=2", "status": "未发现",
+                           "signature": f"长度 {len(t_body)} vs {len(f_body)}"})
 
     lines = ["# SQL 注入检测结果（防御性）", ""]
     lines.append(f"- 目标: {url}")
